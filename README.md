@@ -194,3 +194,5 @@ RaidSafeZone/
   install.sh                           установщик для Linux и Steam Deck
 tests/                                 офлайн-тесты и имитация API игры
 ```
+
+Передача работы в другой чат (контекст, статус, план проверки в игре): [HANDOFF.md](HANDOFF.md).
