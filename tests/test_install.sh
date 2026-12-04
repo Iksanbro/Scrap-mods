@@ -4,6 +4,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$REPO/tests/lua_cmd.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 FAIL=0
@@ -11,16 +12,18 @@ ok()   { echo "  ok: $1"; }
 fail() { echo "  FAIL: $1"; FAIL=1; }
 
 make_game() {
+	# похоже на игру 1.0.5: точки сброса в raid_util.lua, sv_e_spawnRaiders в BaseWorld
 	local root="$1" eol="$2"
 	mkdir -p "$root/Survival/Scripts/game/worlds"
-	printf "BaseWorld = class( nil )${eol}function BaseWorld.client_onUpdate( self, dt ) end${eol}Overworld = class( BaseWorld )${eol}function Overworld.sv_e_spawnRaiders( self, params )${eol}	self.vanilla = true${eol}end${eol}function Overworld.client_onUpdate( self, dt ) end${eol}" > "$root/Survival/Scripts/game/worlds/Overworld.lua"
+	printf "function FilterAndSelectPoints( spawnPoints, world, attackPosition ) return spawnPoints end${eol}function GenerateRaiderSpawnPositions( world, basePos, count ) return {} end${eol}function GetRaidCellRange() return 1 end${eol}" > "$root/Survival/Scripts/game/raid_util.lua"
+	printf "dofile( \"\$SURVIVAL_DATA/Scripts/game/raid_util.lua\" )${eol}BaseWorld = class( nil )${eol}function BaseWorld.sv_e_spawnRaiders( self, params )${eol}	self.vanilla = true${eol}end${eol}function BaseWorld.client_onUpdate( self, dt ) end${eol}Overworld = class( BaseWorld )${eol}function Overworld.server_onFixedUpdate( self ) end${eol}function Overworld.client_onUpdate( self, dt ) end${eol}" > "$root/Survival/Scripts/game/worlds/Overworld.lua"
 	printf "SurvivalGame = class( nil )${eol}function SurvivalGame.bindChatCommands( self ) end${eol}function SurvivalGame.cl_onChatCommand( self, params ) end${eol}function SurvivalGame.client_showMessage( self, msg ) end${eol}" > "$root/Survival/Scripts/game/SurvivalGame.lua"
 }
 
 load_in_lua() {
 	# грузит пропатченные файлы, подменяя $SURVIVAL_DATA на путь к поддельной игре
 	local survival="$1"
-	(cd "$REPO" && luajit - "$survival" <<'LUA'
+	(cd "$REPO" && "${LUA_CMD[@]}" - "$survival" <<'LUA'
 package.path = "./tests/?.lua;" .. package.path
 local mock = require( "mock_sm" )
 mock.install()
@@ -33,7 +36,9 @@ assert( RaidSafeZone, "module not loaded" )
 assert( rawget( Overworld, "rsz_patched" ), "Overworld not patched" )
 assert( rawget( SurvivalGame, "rsz_patched" ), "SurvivalGame not patched" )
 assert( Overworld.rsz_originalSpawn ~= nil, "vanilla spawn kept" )
-assert( RaidSafeZone.getConfig().safeRadius == 40, "config loaded" )
+assert( RaidSafeZone.isOurs( FilterAndSelectPoints ), "raid_util hooked" )
+assert( RaidSafeZone.isOurs( GenerateRaiderSpawnPositions ), "raider spread hooked" )
+assert( RaidSafeZone.getConfig().safeRadius == 30, "config loaded" )
 print( "lua-load-ok" )
 LUA
 	)
@@ -80,6 +85,7 @@ CG="$WORK/customgame"
 mkdir -p "$CG/Scripts/game/worlds"
 cp "$WORK/game-LF/Scrap Mechanic/Survival/Scripts/game/worlds/Overworld.lua" "$CG/Scripts/game/worlds/"
 cp "$WORK/game-LF/Scrap Mechanic/Survival/Scripts/game/SurvivalGame.lua" "$CG/Scripts/game/"
+cp "$WORK/game-LF/Scrap Mechanic/Survival/Scripts/game/raid_util.lua" "$CG/Scripts/game/"
 bash "$REPO/RaidSafeZone/install.sh" --content-root "$CG" > /dev/null 2>&1 || fail "install custom game"
 grep -q 'dofile( "$CONTENT_DATA/Scripts/game/raidsafezone/RaidSafeZone.lua" )' "$CG/Scripts/game/worlds/Overworld.lua" && ok "путь \$CONTENT_DATA" || fail "путь для custom game"
 

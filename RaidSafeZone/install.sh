@@ -86,7 +86,8 @@ remove_block() {
 	# удаляет ранее добавленный блок и пустую строку перед ним
 	local file="$1" tmp
 	tmp="$(mktemp)"
-	awk -v b="$MARKER_BEGIN" -v e="$MARKER_END" '
+	# BINMODE=3: gawk в Git Bash/MSYS иначе удаляет \r из CRLF-файлов (на Linux не влияет)
+	awk -v BINMODE=3 -v b="$MARKER_BEGIN" -v e="$MARKER_END" '
 		index($0, b) == 1 { skip = 1; if (pending) { pending = 0; blank = "" } ; next }
 		skip && index($0, e) == 1 { skip = 0; next }
 		skip { next }
@@ -129,8 +130,10 @@ echo "Папка скриптов: $SCRIPTS"
 [ -f "$WORLD_LUA" ] || { echo "ОШИБКА: не найден $WORLD_LUA" >&2; exit 1; }
 [ -f "$MOD_SOURCE/RaidSafeZone.lua" ] || { echo "ОШИБКА: рядом с установщиком нет папки raidsafezone" >&2; exit 1; }
 grep -Eq 'SurvivalGame[[:space:]]*=[[:space:]]*class' "$GAME_LUA" || { echo "ОШИБКА: SurvivalGame.lua не похож на скрипт Survival" >&2; exit 1; }
-if ! grep -Eq 'function[[:space:]]+Overworld\.sv_e_spawnRaiders' "$WORLD_LUA"; then
-	echo "ВНИМАНИЕ: в Overworld.lua не найдена sv_e_spawnRaiders — будет работать только страховка createUnit."
+RAID_UTIL="$SCRIPTS/raid_util.lua"
+if [ ! -f "$RAID_UTIL" ] || ! grep -Eq 'function[[:space:]]+FilterAndSelectPoints' "$RAID_UTIL"; then
+	echo "ВНИМАНИЕ: в raid_util.lua не найдена FilterAndSelectPoints — эта версия игры выбирает точки сброса иначе;"
+	echo "          мод установится, но будет работать только проверка перед появлением ботов."
 fi
 
 mkdir -p "$DEST"
@@ -160,5 +163,5 @@ add_block "$GAME_LUA" \
 	"$MARKER_END"
 echo "  подключено: $GAME_LUA"
 echo
-echo "Готово! В игре: /raidzone — настройки, /raidzone radius 40 — радиус, /raidzone show — показать зону."
+echo "Готово! В игре: /raidzone — настройки, /raidzone radius 30 — радиус, /raidzone show — показать зону."
 echo "После обновления игры или проверки целостности файлов в Steam запустите установщик ещё раз."

@@ -1,6 +1,7 @@
 -- Минимальная имитация API Scrap Mechanic для офлайн-тестов RaidSafeZone.
--- Моделирует рельеф, воду (areaTrigger), ограничитель мира (limiter),
--- постройки (тела с AABB), грядки (harvestables) и создание юнитов.
+-- Моделирует рельеф, воду (isPointInLiquid), ограничитель мира (limiter),
+-- незагруженные клетки (луч ничего не находит), постройки (тела с AABB),
+-- грядки (harvestables), навигационную сетку и поиск пути, создание юнитов.
 
 local M = {}
 
@@ -27,6 +28,26 @@ function Vec3:rotateZ( a )
 	local c, s = math.cos( a ), math.sin( a )
 	return vec3( self.x * c - self.y * s, self.x * s + self.y * c, self.z )
 end
+function Vec3:safeNormalize( fallback )
+	local l = self:length()
+	if l < 1e-6 then return fallback end
+	return vec3( self.x / l, self.y / l, self.z / l )
+end
+function Vec3:cross( b )
+	return vec3( self.y * b.z - self.z * b.y, self.z * b.x - self.x * b.z, self.x * b.y - self.y * b.x )
+end
+function Vec3:dot( b ) return self.x * b.x + self.y * b.y + self.z * b.z end
+-- поворот вокруг оси (формула Родрига)
+function Vec3:rotate( angle, axis )
+	local k = axis:safeNormalize( vec3( 0, 0, 1 ) )
+	local c, s = math.cos( angle ), math.sin( angle )
+	local kv = k:cross( self )
+	local kd = k:dot( self )
+	return vec3(
+		self.x * c + kv.x * s + k.x * kd * ( 1 - c ),
+		self.y * c + kv.y * s + k.y * kd * ( 1 - c ),
+		self.z * c + kv.z * s + k.z * kd * ( 1 - c ) )
+end
 
 -- ---------------------------------------------------------------- Uuid
 local Uuid = {}
@@ -42,9 +63,10 @@ function M.reset()
 	M.state = {
 		tick = 1000,
 		terrainHeight = function( x, y ) return 0 end,
-		waterAreas = {},     -- { x, y, r }
+		waterAreas = {},     -- { x, y, r, minR, level } — вода до высоты level
 		limiterAreas = {},   -- { x, y, r, z }
-		holes = {},          -- { x, y, r } — луч ничего не находит (незагруженная клетка)
+		holes = {},          -- { x, y, r, minR } — незагруженные клетки: луч ничего не находит
+		noNavmesh = {},      -- { x, y, r } — нет навигационной сетки
 		bodies = {},         -- { min = vec3, max = vec3, world = ... }
 		harvestables = {},   -- [cellKey] = { harvestable... }
 		units = {},          -- созданные юниты
@@ -54,6 +76,8 @@ function M.reset()
 		effects = {},
 		raycasts = 0,
 		cellCalls = 0,
+		pathCalls = 0,
+		nextId = 1,
 	}
 end
 
@@ -63,9 +87,10 @@ function M.addHarvestable( uuidString, pos )
 	local cx, cy = math.floor( pos.x / 64 ), math.floor( pos.y / 64 )
 	local key = cellKey( cx, cy )
 	M.state.harvestables[key] = M.state.harvestables[key] or {}
-	local h = { uuid = uuid( uuidString ), pos = pos }
+	local h = { uuid = uuid( uuidString ), worldPosition = pos, id = M.state.nextId }
+	M.state.nextId = M.state.nextId + 1
 	function h:getUuid() return self.uuid end
-	function h:getPosition() return self.pos end
+	function h:getPosition() return self.worldPosition end
 	table.insert( M.state.harvestables[key], h )
 	return h
 end
@@ -82,11 +107,33 @@ end
 local function inCircle( list, x, y )
 	for _, c in ipairs( list ) do
 		local dx, dy = x - c.x, y - c.y
-		if dx * dx + dy * dy <= c.r * c.r then
+		local d2 = dx * dx + dy * dy
+		if d2 <= c.r * c.r and ( c.minR == nil or d2 >= c.minR * c.minR ) then
 			return c
 		end
 	end
 	return nil
+end
+
+local function ground( x, y ) return M.state.terrainHeight( x, y ) end
+
+local function isPointInLiquid( p )
+	local water = inCircle( M.state.waterAreas, p.x, p.y )
+	return water ~= nil and p.z < ( water.level or 2 )
+end
+
+local function bodyAt( x, y, z )
+	for _, body in ipairs( M.state.bodies ) do
+		if x >= body.min.x and x <= body.max.x and y >= body.min.y and y <= body.max.y and body.max.z > z + 0.5 then
+			return body
+		end
+	end
+	return nil
+end
+
+-- Узел пути: как PathNode игры (toNode:getPosition())
+local function pathStep( pos )
+	return { toNode = { getPosition = function() return pos end } }
 end
 
 -- ---------------------------------------------------------------- sm API
@@ -107,23 +154,26 @@ function M.install()
 		end,
 	}
 
+	local WATER_BIT = 64
 	sm.physics = {
-		filter = { all = -1 },
-		raycast = function( from, to, ignore, mask )
+		filter = { all = -1, default = 31, terrainSurface = 1, terrainAsset = 2, harvestable = 4, staticBody = 8, dynamicBody = 16, waterArea = WATER_BIT },
+		raycast = function( from, to, ignore, mask, world )
 			M.state.raycasts = M.state.raycasts + 1
+			M.state.lastRaycastMask = mask
 			local x, y = from.x, from.y
 			if inCircle( M.state.holes, x, y ) then
 				return false, nil
 			end
 			-- самое высокое препятствие на луче
 			local best = nil
-			local ground = M.state.terrainHeight( x, y )
-			if ground <= from.z and ground >= to.z then
-				best = { type = "terrainSurface", z = ground }
+			local g = ground( x, y )
+			if g <= from.z and g >= to.z then
+				best = { type = "terrainSurface", z = g }
 			end
 			local water = inCircle( M.state.waterAreas, x, y )
-			if water and ( ground + 2 ) <= from.z and ( best == nil or ground + 2 > best.z ) then
-				best = { type = "areaTrigger", z = ground + 2 }
+			local hitsWater = mask == -1 or ( type( mask ) == "number" and mask >= WATER_BIT and math.floor( mask / WATER_BIT ) % 2 == 1 )
+			if water and hitsWater and ( water.level or 2 ) <= from.z and ( best == nil or ( water.level or 2 ) > best.z ) then
+				best = { type = "areaTrigger", z = water.level or 2 }
 			end
 			local limiter = inCircle( M.state.limiterAreas, x, y )
 			if limiter and limiter.z <= from.z and ( best == nil or limiter.z > best.z ) then
@@ -139,14 +189,75 @@ function M.install()
 			if best == nil then
 				return false, nil
 			end
-			return true, { type = best.type, pointWorld = vec3( x, y, best.z ) }
+			local result = { type = best.type, pointWorld = vec3( x, y, best.z ) }
+			function result:getTerrainAssetMaterialName() return "grass" end
+			return true, result
+		end,
+		-- проверка «скалы» в CreateRaidPath: в имитации скал-ассетов нет
+		spherecast = function() return false, nil end,
+		isPointInLiquid = function( p, world ) return isPointInLiquid( p ) end,
+	}
+
+	-- Навигационная сетка: везде на суше, кроме noNavmesh, воды, дыр и построек
+	local function walkable( x, y )
+		if inCircle( M.state.holes, x, y ) or inCircle( M.state.noNavmesh, x, y ) then
+			return false
+		end
+		local g = ground( x, y )
+		if isPointInLiquid( vec3( x, y, g ) ) then
+			return false
+		end
+		return bodyAt( x, y, g ) == nil
+	end
+	M.walkable = walkable
+
+	sm.pathfinder = {
+		constrainPointToNavMesh = function( world, p, abilities )
+			if not walkable( p.x, p.y ) then
+				return p, false
+			end
+			return vec3( p.x, p.y, ground( p.x, p.y ) ), true
+		end,
+		-- Прямая от from к to шагами по 1 м; путь обрывается у стены, воды, дыры или обрыва (> 2 м на метр)
+		getWorldPath = function( world, from, to, abilities )
+			M.state.pathCalls = M.state.pathCalls + 1
+			local dx, dy = to.x - from.x, to.y - from.y
+			local dist = math.sqrt( dx * dx + dy * dy )
+			if dist < 0.01 or not walkable( from.x, from.y ) then
+				return {}
+			end
+			local ux, uy = dx / dist, dy / dist
+			local steps = math.floor( dist )
+			local nodes = {}
+			local z = ground( from.x, from.y )
+			local travelled, lastNode = 0, 0
+			for s = 1, steps do
+				local nx, ny = from.x + ux * s, from.y + uy * s
+				local nz = ground( nx, ny )
+				if not walkable( nx, ny ) or math.abs( nz - z ) > 2 then
+					break
+				end
+				z = nz
+				travelled = s
+				if s - lastNode >= 4 then
+					nodes[#nodes + 1] = pathStep( vec3( nx, ny, nz ) )
+					lastNode = s
+				end
+			end
+			if travelled == steps then
+				nodes[#nodes + 1] = pathStep( vec3( to.x, to.y, ground( to.x, to.y ) ) )
+			elseif travelled > lastNode then
+				nodes[#nodes + 1] = pathStep( vec3( from.x + ux * travelled, from.y + uy * travelled, z ) )
+			end
+			return nodes
 		end,
 	}
 
+	-- getHarvestables( x, y ) без size возвращает всё, size 0 — то же, остальные размеры пусты
 	sm.cell = {
 		getHarvestables = function( cx, cy, size )
 			M.state.cellCalls = M.state.cellCalls + 1
-			if size ~= 0 then
+			if size ~= nil and size ~= 0 then
 				return {}
 			end
 			return M.state.harvestables[cellKey( cx, cy )] or {}
@@ -159,7 +270,8 @@ function M.install()
 
 	sm.unit = {
 		createUnit = function( unitUuid, pos, yaw, params )
-			local unit = { uuid = unitUuid, pos = pos, yaw = yaw, params = params }
+			local unit = { uuid = unitUuid, pos = pos, yaw = yaw, params = params, id = M.state.nextId }
+			M.state.nextId = M.state.nextId + 1
 			table.insert( M.state.units, unit )
 			return unit
 		end,
@@ -200,4 +312,6 @@ end
 
 M.vec3 = vec3
 M.uuid = uuid
+M.ground = ground
+M.isPointInLiquid = isPointInLiquid
 return M

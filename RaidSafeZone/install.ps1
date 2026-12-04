@@ -132,10 +132,10 @@ function Invoke-Install {
 	if (-not (Test-Path -LiteralPath $worldLua)) { throw "Не найден $worldLua" }
 	if (-not (Test-Path -LiteralPath (Join-Path $ModSource 'RaidSafeZone.lua'))) { throw "Рядом с установщиком нет папки raidsafezone" }
 
-	$worldText = Read-Text $worldLua
-	if ($worldText -notmatch 'function\s+Overworld\.sv_e_spawnRaiders') {
-		Say 'ВНИМАНИЕ: в Overworld.lua не найдена sv_e_spawnRaiders. Возможно, версия игры изменила рейды;' Yellow
-		Say '          мод установится, но будет работать только страховка createUnit.' Yellow
+	$raidUtil = Join-Path $scripts 'raid_util.lua'
+	if (-not (Test-Path -LiteralPath $raidUtil) -or ((Read-Text $raidUtil) -notmatch 'function\s+FilterAndSelectPoints')) {
+		Say 'ВНИМАНИЕ: в raid_util.lua не найдена FilterAndSelectPoints. Эта версия игры выбирает точки сброса иначе;' Yellow
+		Say '          мод установится, но будет работать только проверка перед появлением ботов.' Yellow
 	}
 	if ((Read-Text $gameLua) -notmatch 'SurvivalGame\s*=\s*class') {
 		throw 'SurvivalGame.lua не похож на скрипт Survival — установка отменена.'
@@ -169,7 +169,7 @@ function Invoke-Install {
 
 	Say ''
 	Say 'Готово! RaidSafeZone установлен.' Green
-	Say 'В игре: /raidzone — настройки, /raidzone radius 40 — радиус зоны, /raidzone show — показать зону.'
+	Say 'В игре: /raidzone — настройки, /raidzone radius 30 — радиус зоны, /raidzone show — показать зону.'
 	Say 'После обновления игры или "проверки целостности файлов" в Steam запустите install.bat ещё раз.' Yellow
 }
 
