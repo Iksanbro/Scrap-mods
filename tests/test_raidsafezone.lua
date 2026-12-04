@@ -92,12 +92,12 @@ local function setup( opts )
 	function SurvivalGame.cl_onChatCommand( self, params ) self.vanillaClientChat = params end
 	function SurvivalGame.client_showMessage( self, msg ) sm.gui.chatMessage( msg ) end
 
-	dofile( MOD_DIR .. "RaidSafeZoneConfig.lua" )
+	mock.dofileGame( MOD_DIR .. "RaidSafeZoneConfig.lua" )
 	for k, v in pairs( opts.config or {} ) do
 		RaidSafeZoneConfig[k] = v
 	end
 	RaidSafeZoneConfig.logToConsole = false
-	dofile( MOD_DIR .. "RaidSafeZone.lua" )
+	mock.dofileGame( MOD_DIR .. "RaidSafeZone.lua" )
 	RaidSafeZone.random = math.random
 	RaidSafeZone.patchGame( SurvivalGame )
 	RaidSafeZone.patchOverworld( Overworld )
@@ -517,13 +517,22 @@ end )
 test( "повторная загрузка мода не оборачивает функции дважды", function()
 	local world = setup()
 	local spawn, filter = Overworld.sv_e_spawnRaiders, FilterAndSelectPoints
-	dofile( MOD_DIR .. "RaidSafeZone.lua" )
+	mock.dofileGame( MOD_DIR .. "RaidSafeZone.lua" )
 	RaidSafeZone.patchOverworld( Overworld )
 	RaidSafeZone.patchGame( SurvivalGame )
 	check( Overworld.sv_e_spawnRaiders == spawn and FilterAndSelectPoints == filter, "без двойной обёртки" )
 	local raid = addRaid( addFarm( 0, 0, 6, 2 ) )
 	runRaid( world, raid, { { path = vec3( 5, 0, 0 ) } }, { 4 } )
 	check( #mock.state.units == 4 and vanilla.filterCalls == 1, "работает после перезагрузки" )
+end )
+
+test( "мод работает в песочнице игры (нет rawget, setmetatable и т. п.)", function()
+	-- в игре 1.0.7a мод v2.0.0 падал: «attempt to call global 'rawget'»
+	setup()
+	local env = mock.gameEnv()
+	check( env.rawget == nil and env.rawset == nil and env.setmetatable == nil and env.debug == nil, "песочница скрывает функции" )
+	check( SurvivalGame.rsz_patched == true and Overworld.rsz_patched == true, "классы пропатчены" )
+	check( RaidSafeZone.patchGame( SurvivalGame ) == true and RaidSafeZone.patchOverworld( Overworld ) == true, "повторный вызов без ошибок" )
 end )
 
 -- =====================================================================
@@ -627,6 +636,8 @@ test( "check/show/test/raids: визуализация и пробный под�
 	end
 	lines = lastEventLines( "sv_e_rsz_tell" )
 	check( lines and lines[1]:find( "без мода в зоне оказались бы" ), "сравнение с ванилью" )
+	local allText = table.concat( lines or {}, "\n" )
+	check( not allText:find( "отброшено: $" ) and not allText:find( "отброшено: \n" ), "нет пустого «отброшено:» (было в игре)" )
 	check( #mock.state.units == 0, "test не создаёт ботов" )
 
 	raid.attackData.spawnPositions = { { path = vec3( 50, 0, 0 ) }, { path = vec3( 0, -45, 0 ) } }

@@ -97,7 +97,10 @@ function Add-Block([string]$path, [string[]]$lines) {
 	$text = Remove-Block (Read-Text $path)
 	$nl = "`n"
 	if ($text.Contains("`r`n")) { $nl = "`r`n" }
-	$text = $text.TrimEnd([char[]]"`r`n") + $nl + $nl + ($lines -join $nl) + $nl
+	# конец файла не трогаем: Remove-Block убирает ровно пустую строку и блок,
+	# и файл игры возвращается байт в байт (в Overworld.lua в конце много пустых строк)
+	if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) { $text += $nl }
+	$text = $text + $nl + ($lines -join $nl) + $nl
 	Write-Text $path $text
 }
 

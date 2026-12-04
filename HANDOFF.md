@@ -12,8 +12,8 @@ Scrap Mechanic), чтобы продолжить работу без истор�
 | Репозиторий | https://github.com/Iksanbro/Scrap-mods |
 | Ветка | `ccr-d0e89fed-v3q5h5` (основная) |
 | ZIP ветки | https://github.com/Iksanbro/Scrap-mods/archive/refs/heads/ccr-d0e89fed-v3q5h5.zip |
-| Версия мода | 2.0.0 (`RSZ.VERSION`) |
-| Версия игры, с которой сверялся код | 1.0.5.876 (Steam, Windows) |
+| Версия мода | 2.0.1 (`RSZ.VERSION`) |
+| Версия игры, на которой проверен мод | 1.0.7a.903 «Drilling Thunder» (Steam, Windows; строка `Game version` в начале лога) |
 
 ---
 
@@ -31,13 +31,21 @@ Scrap Mechanic), чтобы продолжить работу без истор�
 
 * **v1.0.0** написана в облаке без доступа к игре по скриптам из стороннего репозитория
   (Survival 2024 года). Она заменяла `Overworld.sv_e_spawnRaiders` и спавнила ботов сама.
-* При сверке с установленной игрой 1.0.5 выяснилось, что рейды полностью переписаны
+* При сверке с установленной игрой (тогда считали, что это 1.0.5; на деле 1.0.7a.903) выяснилось, что рейды полностью переписаны
   (`RaidManager`, `raid_util.lua`, капсулы сброса). Допущения v1 о `UnitManager`,
   `params.wave`, кольце 50–80 м и `params.raider = true` устарели.
 * **v2.0.0** переписана под настоящую логику игры. Ванильный спавн мод больше не заменяет,
   а перехватывает выбор точек сброса. Код проверен на имитации API и на настоящем
   `raid_util.lua` из игры. `install.ps1` впервые запущен на Windows, мод установлен в игру.
-  **В самой игре мод ещё не запускался.**
+* **v2.0.1** — по итогам первого запуска в игре (1.0.7a.903, 05.12.2026):
+  * v2.0.0 **ломала загрузку мира**: в песочнице Lua игры нет `rawget`
+    (`attempt to call global 'rawget' (a nil value)` в `patchGame`, `SurvivalGame.lua` не грузился).
+    Проверка флага теперь `cls.rsz_patched == true`. Тесты грузят мод в песочнице
+    без `rawget`/`rawset`/`setmetatable`/`debug`/`io`… (`mock.dofileGame`), чтобы такое ловилось офлайн;
+  * в отчёте `/raidzone test` больше нет пустого «отброшено:»;
+  * `install.ps1` срезал пустые строки в конце файла (у настоящего `Overworld.lua` их 19), и удаление
+    не возвращало файл байт в байт. Исправлено, добавлен `tests/test_install.ps1`.
+  После исправлений мод прошёл проверку в игре, включая настоящий рейд (раздел 7).
 
 ---
 
@@ -56,9 +64,10 @@ RaidSafeZone/
   install.sh                            установщик Linux / Steam Deck
 tests/
   mock_sm.lua                           имитация API SM: vec3, raycast, вода, навигационная сетка, getWorldPath, грядки, тела, class()
-  test_raidsafezone.lua                 250 проверок логики (воспроизведение ванильного бага, вода, стены, команды…)
+  test_raidsafezone.lua                 254 проверки логики (воспроизведение ванильного бага, вода, стены, команды, песочница…)
   test_vanilla_integration.lua          86 проверок: НАСТОЯЩИЙ raid_util.lua из игры + мод (пропускается без игры)
   test_install.sh                       проверки install.sh на поддельной папке игры
+  test_install.ps1                      проверки install.ps1 на поддельной папке игры (Windows, запускается из run_tests.sh)
   run_tests.sh                          запуск всех тестов
   lua_cmd.sh                            выбор интерпретатора: luajit → lua5.1 → python lua_host.py
   lua_host.py                           запуск Lua через LuaJIT игры (Release/lua51.dll) из Python (ctypes)
@@ -132,7 +141,7 @@ RaidSafeZone.patchOverworld( Overworld )      -- в Survival/Scripts/game/worlds
 
 ---
 
-## 6. Ванильная логика рейдов (игра 1.0.5.876)
+## 6. Ванильная логика рейдов (игра 1.0.7a.903)
 
 Сверено с файлами установленной игры (`Survival/Scripts/game/`). Сами файлы в репозиторий
 не копируются (код Axolot Games).
@@ -166,6 +175,36 @@ RaidSafeZone.patchOverworld( Overworld )      -- в Survival/Scripts/game/worlds
   эффект `ShapeRenderable` с uuid `42c8e4fc-…`, проверка хоста `id == 1`.
 * UUID грядки: `hvs_soil = b39349ae-9b7e-48e2-8e9d-6f9dc6472fd6`. Список культур — `RSZ.FARM_UUIDS`
   (добавлены перец чили и пигментный цветок).
+* Рейд: `RaidManager.sv_detectCrop` создаёт рейд на посадку любой культуры с ценностью > 0;
+  атака через `RaidIncomingTickTime = 40 * 60` тиков (60 с), каждая новая посадка в первые 10 с
+  отодвигает таймер.
+
+### Песочница Lua игры (проверено в игре)
+
+* Нет `rawget` (проверено: ошибка при загрузке). Ванильные скрипты не используют и `rawset`,
+  `rawequal`, `setmetatable`, `getmetatable`, `setfenv`, `getfenv`, `load*`, `require`, `debug`, `io`,
+  из `os` только `os.clock` — мод на них не опирается, тесты их скрывают (`mock.GAME_HIDDEN_GLOBALS`).
+* Глобальные переменные общие у `SurvivalGame.lua`, скрипта мира и скриптового объекта
+  `RaidManager`: перехваты из `Overworld.lua` работают в настоящем рейде.
+* Изменённые файлы игры отключают достижения: в логе `Achievement Event will not be processed
+  core files modified` и трейсбек `SurvivalPlayer.lua:862` (`sm.achievement.addi`) — это ваниль, не мод.
+
+### Читы Survival (для тестов)
+
+В релизе строка, включающая `g_survivalDev`, вырезана, параметр запуска `-dev` не помогает.
+Для теста временно дописывали в конец `SurvivalGame.lua` блок
+`-- [RSZ-TEST-CHEATS] BEGIN` / `g_survivalDev = true` / `-- [RSZ-TEST-CHEATS] END` (с разрешения
+пользователя; после теста блок удалён). Это открывает `/god`, `/seedsplease`, `/timeofday`,
+`/timeprogress`, `/stopraid`, `/spawn` и др. Тестовый мир — отдельный сейв «RSZ test».
+
+### Как управлять игрой через управление экраном (computer use)
+
+* Окно принадлежит процессу `scrapmechanic.exe` — доступ запрашивать для него.
+  Не запускать игру повторно через `steam://` (второй процесс падает с «Fatal Error»).
+* Камера не реагирует на абсолютные движения мыши: поворачивать относительным `mouse_event`
+  (`MOUSEEVENTF_MOVE`) через PowerShell; клики и клавиши инструмента работают.
+* Чат: Enter → текст → Enter. Почва — слот 5 после `/seedsplease`, ЛКМ по земле;
+  семена — ЛКМ, когда прицел точно на грядке (подсказка «Посадить»).
 
 ---
 
@@ -173,52 +212,58 @@ RaidSafeZone.patchOverworld( Overworld )      -- в Survival/Scripts/game/worlds
 
 | Проверка | Статус |
 |---|---|
-| Логика мода на имитации API (`tests/test_raidsafezone.lua`, LuaJIT игры через `lua_host.py`) | ✅ 250/250 |
+| Логика мода на имитации API; мод грузится в песочнице как в игре, без `rawget` и т. п. (`tests/test_raidsafezone.lua`) | ✅ 254/254 |
 | Настоящий `raid_util.lua` из игры + мод (`tests/test_vanilla_integration.lua`): ферма за стеной — без мода ближайшая точка сброса 2,3 м, бот 1,0 м; с модом 36,0 м и 34,4 м; открытое поле; остров | ✅ 86/86 |
-| `install.sh`: LF и CRLF, повторная установка, загрузка в Lua, Custom Game, удаление с побайтовым возвратом (Git Bash на Windows) | ✅ |
-| `install.ps1` на Windows 11 / PowerShell 5.1 на поддельной папке игры: установка, повтор без дублей, без BOM, резервные копии, загрузка в Lua, удаление с побайтовым возвратом, предупреждение без `raid_util.lua` | ✅ |
-| Установка в настоящую игру через `install.ps1` (резервные копии совпадают с оригиналами по SHA1) | ✅ |
-| Загрузка мода в игре (строки в `Logs\game-*.log`) | ⏳ не проверялось |
-| Команды `/raidzone`, маркеры, настоящий рейд, сохранение настроек, мультиплеер | ⏳ не проверялось |
+| `install.sh`: LF и CRLF, пустые строки в конце файла, повторная установка, загрузка в Lua, Custom Game, удаление байт в байт (Git Bash на Windows) | ✅ |
+| `install.ps1` (`tests/test_install.ps1`, Windows 11 / PowerShell 5.1): LF и CRLF, пустые строки в конце файла, повтор без дублей, без BOM, резервные копии, удаление байт в байт | ✅ |
+| Установка в настоящую игру: `SurvivalGame.lua` и `worlds/Overworld.lua` = оригинал (`*.rsz-backup`) + один блок мода | ✅ |
+| **Загрузка в игре 1.0.7a.903** (новый мир «RSZ test», одиночная игра, 05.12.2026): в логе `raid_util hooks installed: …`, `Overworld patched`, `SurvivalGame patched`; после перезагрузки мира строки появляются снова | ✅ (с 2.0.1; 2.0.0 падала на `rawget`) |
+| Команды в игре: `/raidzone` (кириллица, цвета, все перехваты и страховка createUnit — «да»), `help`, `check`, `show` (маркеры видны), `test`, `raids`, `last`, `radius 50`, `reset` → 30 | ✅ |
+| Настройка из команды сохраняется в сейве и переживает перезагрузку мира | ✅ |
+| **Настоящий рейд** (читы: `/seedsplease`, посадка семян): 17 точек сброса, 1 была в зоне и перенесена, ближайшая к грядке 34,4 м; волны из 3 и 1 бота, ближайшие 40,9 и 40,5 м от грядки; уведомление в чат пришло; ошибок мода в логе нет | ✅ |
+| Мультиплеер (команды у гостя, рейд у хоста) | ⏳ не проверялся |
+| `uninstall.bat` на настоящей игре и запуск после удаления | ⏳ не проверялся (на поддельной игре удаление возвращает файлы байт в байт) |
 
-### Допущения, которые подтвердятся только в игре
+### Допущения об API игры
 
-| # | Допущение | Где в коде | Как проверить / если не так |
+| # | Допущение | Где в коде | Итог в игре |
 |---|---|---|---|
-| 1 | Подмена глобальных `FilterAndSelectPoints` и др. из `Overworld.lua` видна `RaidManager` (общие глобальные) | `RSZ.patchRaidUtil` | после рейда `/raidzone last` показывает «Сброс рейда: …»; если отчёта нет, ставить хуки иначе (например, из `SurvivalGame.lua` или через `RaidManager`) |
-| 2 | `dofile("$SURVIVAL_DATA/Scripts/game/raidsafezone/...")` разрешён из новой папки | блок установщика | в логе строки `v2.0.0 … patched`; иначе перенести файлы в существующую папку |
-| 3 | `sm.cell.getHarvestables` с одним из size (нет, 0, 1) возвращает грядки | `RSZ.HARVESTABLE_SIZES` | `/raidzone check` на грядке говорит «внутри зоны» |
-| 4 | Таблица `sm.unit` доступна для записи | `RSZ.installCreateUnitGuard` | в `/raidzone` «страховка createUnit — да»; иначе основная защита всё равно работает |
-| 5 | Маркер `ShapeRenderable` + uuid `42c8e4fc-…` виден | `RSZ.MARKER_UUID`, `createMarker` | `/raidzone show` |
-| 6 | Чат показывает кириллицу и цветовые теги `#ffb000` | `RSZ.CHAT_TAG` | `/raidzone` |
-| 7 | `sm.event.sendToGame` из мира вызывает `SurvivalGame.sv_e_rsz_*` | `RSZ.tell/broadcast` | ответы приходят в чат, а не только в лог |
-| 8 | Ключ `raidSafeZone` в `g_unitManager.saved` сохраняется в сейв | `RSZ.setOverride` | `/raidzone radius 50`, перезагрузка, `/raidzone` |
-| 9 | Повторная загрузка `raid_util.lua` другими скриптами не мешает (хуки восстанавливаются в `server_onFixedUpdate`) | `RSZ.patchOverworld` | в `/raidzone` все перехваты «да» и через минуту игры |
+| 1 | Подмена глобальных `FilterAndSelectPoints` и др. из `Overworld.lua` видна `RaidManager` (общие глобальные) | `RSZ.patchRaidUtil` | ✅ в настоящем рейде сработали перехваты точек сброса и разброса ботов |
+| 2 | `dofile("$SURVIVAL_DATA/Scripts/game/raidsafezone/...")` разрешён из новой папки | блок установщика | ✅ |
+| 3 | `sm.cell.getHarvestables` возвращает грядки | `RSZ.HARVESTABLE_SIZES` | ✅ `/raidzone check` на грядке — «внутри зоны» (см. открытый вопрос ниже) |
+| 4 | Таблица `sm.unit` доступна для записи | `RSZ.installCreateUnitGuard` | ✅ «страховка createUnit — да» |
+| 5 | Маркер `ShapeRenderable` + uuid `42c8e4fc-…` виден | `RSZ.MARKER_UUID`, `createMarker` | ✅ |
+| 6 | Чат показывает кириллицу и цветовые теги `#ffb000` | `RSZ.CHAT_TAG` | ✅ |
+| 7 | `sm.event.sendToGame` из мира вызывает `SurvivalGame.sv_e_rsz_*` | `RSZ.tell/broadcast` | ✅ ответы и уведомления приходят в чат |
+| 8 | Ключ `raidSafeZone` в `g_unitManager.saved` сохраняется в сейв | `RSZ.setOverride` | ✅ |
+| 9 | Повторная загрузка `raid_util.lua` не мешает (хуки восстанавливаются в `server_onFixedUpdate`) | `RSZ.patchOverworld` | ✅ хуки работали в рейде после нескольких минут игры и после перезагрузки мира |
+| 10 | В песочнице Lua игры есть всё, что использует мод | весь мод | ❌→✅ нет `rawget`, исправлено в 2.0.1; тесты грузят мод в похожей песочнице (`mock.dofileGame`) |
+
+**Открытый вопрос:** у 4 положенных грядок `/raidzone check` написал «Грядок рядом: 8», а отчёт
+рейда — `farm points 9` (8 + посаженное растение). Повторы по `id` отсекаются, так что, похоже,
+рядом со стартовой площадкой есть ещё объекты из `RSZ.FARM_UUIDS`. На безопасность это не влияет
+(зона только шире), но стоит выяснить, что это за объекты.
 
 ---
 
-## 8. Что осталось: проверка в игре
+## 8. Что осталось
 
-1. Запустить игру, загрузить сохранение Survival с грядками, выйти в меню (или закрыть игру).
-   В самом новом `B:\SteamLibrary\steamapps\common\Scrap Mechanic\Logs\game-*.log` должны быть:
-   `[RaidSafeZone] raid_util hooks installed: FilterAndSelectPoints, GenerateRaiderSpawnPositions, GetRaidCellRange`,
-   `[RaidSafeZone] v2.0.0 Overworld patched`, `[RaidSafeZone] v2.0.0 SurvivalGame patched`
-   и не должно быть `[RaidSafeZone] WARNING` и ошибок Lua из `raidsafezone`.
-2. `/raidzone` → настройки, все перехваты «да». `/raidzone help`.
-3. Встать на грядку → `/raidzone check` → «внутри зоны». Отойти дальше 30 м → «вне зоны».
-4. `/raidzone show` → кольцо маркеров примерно в 30 м от края фермы, исчезает через 30 с.
-5. `/raidzone test 10` → столбики-маркеры: где упали бы капсулы без мода и куда мод их переносит.
-6. Настоящий рейд: посадить семена (рейд начинается через 60 с после посадки) и сразу
-   `/raidzone raids` (таймер, точки сброса и их расстояние до грядок). После сброса —
-   `/raidzone last`. Проверить глазами: капсулы падают вне зоны, боты идут к ферме.
-   Лучше всего проверять на ферме, обнесённой стеной: там ваниль сбрасывает ботов внутрь.
-7. `/raidzone radius 50`, выйти в меню, загрузить снова → `/raidzone` показывает 50.
-   `/raidzone reset` → 30.
-8. По возможности — мультиплеер: команды у гостя (смотреть можно, менять нельзя), рейд у хоста.
-9. Удаление: `RaidSafeZone\uninstall.bat`, затем запуск игры без ошибок.
+1. Мультиплеер: гость вводит `/raidzone` (смотреть можно, менять нельзя), рейд у хоста.
+2. `RaidSafeZone\uninstall.bat` на настоящей игре, затем запуск игры без ошибок
+   (и снова `install.bat`, если пользователь хочет играть с модом).
+3. Открытый вопрос про «Грядок рядом: 8» (раздел 7).
+4. По желанию: ферма, обнесённая стеной, в игре — там ваниль сбрасывает ботов внутрь,
+   и эффект мода виден нагляднее (на настоящем `raid_util.lua` в тестах он уже подтверждён).
 
-После проверки: исправить найденное (с тестами), обновить таблицу в разделе 7 и раздел «Тесты»
-в README.md, закоммитить в `ccr-d0e89fed-v3q5h5`.
+Строки в `Logs\game-*.log` при загрузке мира (2.0.1):
+`[RaidSafeZone] raid_util hooks installed: FilterAndSelectPoints, GenerateRaiderSpawnPositions, GetRaidCellRange`,
+`[RaidSafeZone] v2.0.1 Overworld patched`, `[RaidSafeZone] v2.0.1 SurvivalGame patched`.
+Ошибка `Achievement Event will not be processed core files modified` с трассировкой
+`SurvivalPlayer.lua:862` — ванильная: достижения Steam отключаются, пока изменены файлы игры.
+
+Перед изменением файлов игры — спросить пользователя. Исправления — с тестами
+(`bash tests/run_tests.sh`), коммиты — в `ccr-d0e89fed-v3q5h5`. В игре установлена 2.0.1,
+блок читов из `SurvivalGame.lua` убран. Тестовый мир «RSZ test» остался в сохранениях пользователя.
 
 ---
 
@@ -230,11 +275,9 @@ RaidSafeZone.patchOverworld( Overworld )      -- в Survival/Scripts/game/worlds
 Продолжаем работу над модом Scrap Mechanic RaidSafeZone (безопасная зона вокруг грядок для рейдов).
 Репозиторий: https://github.com/Iksanbro/Scrap-mods, ветка ccr-d0e89fed-v3q5h5.
 Сначала полностью прочитай HANDOFF.md — там контекст, архитектура, статус и план.
-Мод v2.0.0 сверен с игрой 1.0.5, проверен тестами (в том числе на настоящем raid_util.lua)
-и установлен в игру, но в самой игре ещё не запускался.
-Задачи:
-1) Помоги мне пройти проверки из раздела 8 HANDOFF.md и разобрать лог игры (Logs\game-*.log).
-2) Перед изменением файлов игры спроси меня.
-3) Исправления — с тестами (bash tests/run_tests.sh), коммить в ветку ccr-d0e89fed-v3q5h5.
-Общайся со мной по-русски.
+Мод 2.0.1 проверен в игре 1.0.7a.903, включая настоящий рейд.
+Осталось (раздел 8 HANDOFF.md): мультиплеер, uninstall.bat на настоящей игре,
+открытый вопрос про «Грядок рядом: 8».
+Перед изменением файлов игры спроси меня. Исправления — с тестами (bash tests/run_tests.sh),
+коммить в ветку ccr-d0e89fed-v3q5h5. Общайся со мной по-русски.
 ```

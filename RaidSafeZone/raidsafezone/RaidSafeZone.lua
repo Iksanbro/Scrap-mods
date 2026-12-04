@@ -1,6 +1,6 @@
 -- =====================================================================
 --  RaidSafeZone — безопасная зона вокруг грядок для рейдов
---  Scrap Mechanic (Survival) 1.0.5+ (рейды через RaidManager).
+--  Scrap Mechanic (Survival) с рейдами через RaidManager (проверено на 1.0.7a).
 --  Серверная логика работает у хоста.
 --
 --  Как ванильная игра выбирает место сброса ботов (raid_util.lua):
@@ -30,7 +30,7 @@
 RaidSafeZone = RaidSafeZone or {}
 local RSZ = RaidSafeZone
 
-RSZ.VERSION = "2.0.0"
+RSZ.VERSION = "2.0.1"
 RSZ.TAG = "[RaidSafeZone]"
 RSZ.CHAT_TAG = "#ffb000[RaidSafeZone]#ffffff "
 
@@ -924,6 +924,9 @@ local function rejectedText( rejected )
 	local parts = {}
 	for why, n in pairs( rejected or {} ) do
 		parts[#parts + 1] = why .. "=" .. n
+	end
+	if #parts == 0 then
+		return "0"
 	end
 	table.sort( parts )
 	return table.concat( parts, ", " )
@@ -1870,7 +1873,7 @@ function RSZ.patchOverworld( cls )
 	if not RSZ.patchRaidUtil() then
 		RSZ.warn( "raid_util.lua FilterAndSelectPoints not found — this game version may pick raid drop points differently; only the final spawn check works" )
 	end
-	if rawget( cls, "rsz_patched" ) then
+	if cls.rsz_patched == true then -- rawget в песочнице игры нет
 		return true
 	end
 	cls.rsz_patched = true
@@ -1949,7 +1952,7 @@ function RSZ.patchGame( cls )
 		RSZ.warn( "SurvivalGame class not found — /raidzone command not available" )
 		return false
 	end
-	if rawget( cls, "rsz_patched" ) then
+	if cls.rsz_patched == true then -- rawget в песочнице игры нет
 		return true
 	end
 	cls.rsz_patched = true

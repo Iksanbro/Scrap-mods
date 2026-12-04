@@ -11,3 +11,7 @@ echo "== настоящий raid_util.lua из игры (пропускаетс�
 "${LUA_CMD[@]}" tests/test_vanilla_integration.lua
 echo "== install.sh"
 bash tests/test_install.sh
+if command -v powershell.exe > /dev/null 2>&1; then
+	echo "== install.ps1 (Windows)"
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/test_install.ps1
+fi

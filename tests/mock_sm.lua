@@ -310,6 +310,50 @@ function M.install()
 	end
 end
 
+-- ---------------------------------------------------------------- песочница
+-- Стандартные функции Lua, которых нет (или может не быть) в песочнице
+-- Scrap Mechanic. rawget проверен в игре 1.0.7a: «attempt to call global
+-- 'rawget' (a nil value)». Остальные ванильные скрипты не используют, поэтому
+-- мод тоже не должен на них опираться.
+M.GAME_HIDDEN_GLOBALS = {
+	rawget = true, rawset = true, rawequal = true,
+	setmetatable = true, getmetatable = true, setfenv = true, getfenv = true,
+	load = true, loadstring = true, loadfile = true, require = true, module = true,
+	collectgarbage = true, newproxy = true, gcinfo = true,
+	debug = true, io = true, package = true,
+}
+
+-- Окружение как в игре: чтение глобальных идёт в _G (кроме скрытых),
+-- запись тоже в _G, чтобы тесты видели RaidSafeZone и перехваты.
+function M.gameEnv()
+	local realG = _G
+	local gameOs = { clock = os.clock }
+	return setmetatable( {}, {
+		__index = function( _, key )
+			if M.GAME_HIDDEN_GLOBALS[key] then
+				return nil
+			end
+			if key == "os" then
+				return gameOs
+			end
+			if key == "_G" then
+				return realG
+			end
+			return realG[key]
+		end,
+		__newindex = function( _, key, value )
+			realG[key] = value
+		end,
+	} )
+end
+
+-- dofile, но файл исполняется в окружении игры (без rawget и т. п.)
+function M.dofileGame( path )
+	local chunk = assert( loadfile( path ) )
+	setfenv( chunk, M.gameEnv() )
+	return chunk()
+end
+
 M.vec3 = vec3
 M.uuid = uuid
 M.ground = ground

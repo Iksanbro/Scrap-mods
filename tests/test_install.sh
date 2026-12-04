@@ -12,11 +12,11 @@ ok()   { echo "  ok: $1"; }
 fail() { echo "  FAIL: $1"; FAIL=1; }
 
 make_game() {
-	# похоже на игру 1.0.5: точки сброса в raid_util.lua, sv_e_spawnRaiders в BaseWorld
+	# похоже на игру 1.0.7a: точки сброса в raid_util.lua, sv_e_spawnRaiders в BaseWorld
 	local root="$1" eol="$2"
 	mkdir -p "$root/Survival/Scripts/game/worlds"
 	printf "function FilterAndSelectPoints( spawnPoints, world, attackPosition ) return spawnPoints end${eol}function GenerateRaiderSpawnPositions( world, basePos, count ) return {} end${eol}function GetRaidCellRange() return 1 end${eol}" > "$root/Survival/Scripts/game/raid_util.lua"
-	printf "dofile( \"\$SURVIVAL_DATA/Scripts/game/raid_util.lua\" )${eol}BaseWorld = class( nil )${eol}function BaseWorld.sv_e_spawnRaiders( self, params )${eol}	self.vanilla = true${eol}end${eol}function BaseWorld.client_onUpdate( self, dt ) end${eol}Overworld = class( BaseWorld )${eol}function Overworld.server_onFixedUpdate( self ) end${eol}function Overworld.client_onUpdate( self, dt ) end${eol}" > "$root/Survival/Scripts/game/worlds/Overworld.lua"
+	printf "dofile( \"\$SURVIVAL_DATA/Scripts/game/raid_util.lua\" )${eol}BaseWorld = class( nil )${eol}function BaseWorld.sv_e_spawnRaiders( self, params )${eol}	self.vanilla = true${eol}end${eol}function BaseWorld.client_onUpdate( self, dt ) end${eol}Overworld = class( BaseWorld )${eol}function Overworld.server_onFixedUpdate( self ) end${eol}function Overworld.client_onUpdate( self, dt ) end${eol}${eol}${eol}${eol}" > "$root/Survival/Scripts/game/worlds/Overworld.lua" # как в игре: пустые строки в конце
 	printf "SurvivalGame = class( nil )${eol}function SurvivalGame.bindChatCommands( self ) end${eol}function SurvivalGame.cl_onChatCommand( self, params ) end${eol}function SurvivalGame.client_showMessage( self, msg ) end${eol}" > "$root/Survival/Scripts/game/SurvivalGame.lua"
 }
 
@@ -28,8 +28,7 @@ package.path = "./tests/?.lua;" .. package.path
 local mock = require( "mock_sm" )
 mock.install()
 local survival = arg[1]
-local realDofile = dofile
-dofile = function( path ) return realDofile( ( path:gsub( "^%$SURVIVAL_DATA", survival ) ) ) end
+dofile = function( path ) return mock.dofileGame( ( path:gsub( "^%$SURVIVAL_DATA", survival ) ) ) end -- окружение игры, без rawget
 dofile( "$SURVIVAL_DATA/Scripts/game/SurvivalGame.lua" )
 dofile( "$SURVIVAL_DATA/Scripts/game/worlds/Overworld.lua" )
 assert( RaidSafeZone, "module not loaded" )

@@ -85,7 +85,7 @@ local function setup( config )
 
 	local realPrint = print
 	print = function() end -- raid_util печатает каждый путь
-	dofile( GAME .. "/Survival/Scripts/game/raid_util.lua" )
+	mock.dofileGame( GAME .. "/Survival/Scripts/game/raid_util.lua" )
 	print = realPrint
 
 	BaseWorld = class( nil )
@@ -95,13 +95,13 @@ local function setup( config )
 	function Overworld.client_onUpdate( self, dt ) end
 	SurvivalGame = class( nil )
 
-	dofile( MOD_DIR .. "RaidSafeZoneConfig.lua" )
+	mock.dofileGame( MOD_DIR .. "RaidSafeZoneConfig.lua" )
 	for k, v in pairs( config or {} ) do
 		RaidSafeZoneConfig[k] = v
 	end
 	RaidSafeZoneConfig.logToConsole = false
 	print = function() end
-	dofile( MOD_DIR .. "RaidSafeZone.lua" )
+	mock.dofileGame( MOD_DIR .. "RaidSafeZone.lua" )
 	RaidSafeZone.patchGame( SurvivalGame )
 	RaidSafeZone.patchOverworld( Overworld )
 	print = realPrint
